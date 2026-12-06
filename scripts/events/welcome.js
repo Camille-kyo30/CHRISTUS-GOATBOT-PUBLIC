@@ -1,180 +1,230 @@
-const { getTime, drive } = global.utils;
-
-const GOJO_GIF = "https://i.ibb.co/356rZ2cV/8c5253c7709f.gif";
-if (!global.temp.welcomeEvent)
-	global.temp.welcomeEvent = {};
+const { createCanvas, loadImage } = require("canvas");
+const fs = require("fs-extra");
+const axios = require("axios");
+const path = require("path");
 
 module.exports = {
 	config: {
 		name: "welcome",
-		version: "1.8",
-		author: "NTKhang",
-		editor: "Camille Uchiha",
+		version: "1.5.0",
+		author: "Camille Uchiha 🎀",
+		countDown: 5,
+		role: 0,
+		description: "Bienvenue automatique avec carte Canvas lorsqu'un membre rejoint le groupe",
 		category: "events"
 	},
 
-	langs: {
-		vi: {
-			session1: "sáng",
-			session2: "trưa",
-			session3: "chiều",
-			session4: "tối",
-			welcomeMessage: "Cảm ơn bạn đã mời tôi vào nhóm!\nPrefix bot: %1\nĐể xem danh sách lệnh hãy nhập: %1help",
-			multiple1: "bạn",
-			multiple2: "các bạn",
-			defaultWelcomeMessage: "Xin chào {userName}.\nChào mừng bạn đến với {boxName}.\nChúc bạn có buổi {session} vui vẻ!"
-		},
-		en: {
-			session1: "morning",
-			session2: "noon",
-			session3: "afternoon",
-			session4: "evening",
-			welcomeMessage: "Thank you for inviting me to the group!\nBot prefix: %1\nTo view the list of commands, please enter: %1help",
-			multiple1: "you",
-			multiple2: "you guys",
-			defaultWelcomeMessage: `Hello {userName}.\nWelcome {multiple} to the chat group: {boxName}\nHave a nice {session} 😊`
-		},
-		fr: {
-			session1: "matin",
-			session2: "midi",
-			session3: "après-midi",
-			session4: "soir",
-			welcomeMessage: [
-				"✦━━━━━━━━━━━━━━━━━━✦",
-				"🕶️ 𝗚𝗢𝗝𝗢 𝗦𝗔𝗧𝗢𝗥𝗨 🤍",
-				"✦━━━━━━━━━━━━━━━━━━✦",
-				"",
-				"🌌 Merci de m avoir invité dans le groupe !",
-				"« Pas de panique, je suis le plus fort. »",
-				"",
-				"⚙️ Préfixe du bot : %1",
-				"📖 Liste des commandes : %1help",
-				"",
-				"✦━━━━━━━━━━━━━━━━━━✦"
-			].join("\n"),
-			multiple1: "toi",
-			multiple2: "vous",
-			defaultWelcomeMessage: [
-				"✦━━━━━━━━━━━━━━━━━━✦",
-				"🕶️ 𝗚𝗢𝗝𝗢 𝗦𝗔𝗧𝗢𝗥𝗨 🤍",
-				"✦━━━━━━━━━━━━━━━━━━✦",
-				"",
-				"🎉 Bienvenue {userName} dans {boxName} !",
-				"",
-				"🌌 Un nouveau sorcier rejoint le groupe...",
-				"« Avec moi dans les parages, {multiple} n avez rien à craindre : je suis le plus fort. »",
-				"",
-				"🤞 Passe un bon {session} !",
-				"",
-				"✦━━━━━━━━━━━━━━━━━━✦",
-				"✨ Expansion de Domaine : Bienvenue ✨",
-				"✦━━━━━━━━━━━━━━━━━━✦"
-			].join("\n")
+	// GoatBot charge automatiquement les événements définis via onEvent
+	onEvent: async function ({ api, event, threadsData, usersData }) {
+		const eventType = event.logMessageType;
+		if (!["log:subscribe", "log:add_user", "log:participant-added"].includes(eventType)) return;
+
+		const logData = event.logMessageData || {};
+		const addedParticipants =
+			logData.addedParticipants
+			|| logData.participantsAdded
+			|| logData.participants
+			|| event.addedParticipants
+			|| [];
+
+		if (!Array.isArray(addedParticipants) || addedParticipants.length === 0) {
+			console.error("[welcome] Aucun participant trouvé dans l'événement:", logData);
+			return;
 		}
-	},
 
-	onStart: async ({ threadsData, message, event, api, getLang }) => {
-		if (event.logMessageType == "log:subscribe")
-			return async function () {
-				const hours = getTime("HH");
-				const { threadID } = event;
-				const { nickNameBot } = global.GoatBot.config;
-				const prefix = global.utils.getPrefix(threadID);
-				const dataAddedParticipants = event.logMessageData.addedParticipants;
-				// if new member is bot
-				if (dataAddedParticipants.some((item) => item.userFbId == api.getCurrentUserID())) {
-					if (nickNameBot)
-						api.changeNickname(nickNameBot, threadID, api.getCurrentUserID());
-					return message.send(getLang("welcomeMessage", prefix));
-				}
-				// if new member:
-				if (!global.temp.welcomeEvent[threadID])
-					global.temp.welcomeEvent[threadID] = {
-						joinTimeout: null,
-						dataAddedParticipants: []
-					};
+		const threadID = event.threadID;
+		if (!threadID) return;
 
-				// push new member to array
-				global.temp.welcomeEvent[threadID].dataAddedParticipants.push(...dataAddedParticipants);
-				// if timeout is set, clear it
-				clearTimeout(global.temp.welcomeEvent[threadID].joinTimeout);
+		const threadInfo = await threadsData.get(threadID) || {};
+		const threadName = threadInfo.threadName || "ce groupe";
+		const botID = String(api.getCurrentUserID());
+		const author = event.author || event.senderID || logData.author;
 
-				// set new timeout
-				global.temp.welcomeEvent[threadID].joinTimeout = setTimeout(async function () {
-					const threadData = await threadsData.get(threadID);
-					if (threadData.settings.sendWelcomeMessage == false)
-						return;
-					const dataAddedParticipants = global.temp.welcomeEvent[threadID].dataAddedParticipants;
-					const dataBanned = threadData.data.banned_ban || [];
-					const threadName = threadData.threadName;
-					const userName = [],
-						mentions = [];
-					let multiple = false;
+		let inviterName = "quelqu'un";
+		if (author) {
+			try {
+				const inviterInfo = await usersData.get(author);
+				inviterName = inviterInfo?.name || inviterName;
+			} catch (error) {
+				console.error("[welcome] Impossible de récupérer l'auteur:", error.message);
+			}
+		}
 
-					if (dataAddedParticipants.length > 1)
-						multiple = true;
+		for (const participant of addedParticipants) {
+			const userID = String(
+				participant?.userFbId
+				|| participant?.userID
+				|| participant?.participant_id
+				|| participant?.id
+				|| ""
+			);
+			if (!userID) continue;
 
-					for (const user of dataAddedParticipants) {
-						if (dataBanned.some((item) => item.id == user.userFbId))
-							continue;
-						userName.push(user.fullName);
-						mentions.push({
-							tag: user.fullName,
-							id: user.userFbId
+			const fullName = participant?.fullName || participant?.name || "Nouveau membre";
+
+			// Ne pas envoyer la carte de bienvenue normale pour le bot
+			if (userID === botID) {
+				const botImageURL = "https://i.ibb.co/cX8mbg6f/8e13a5dca805.jpg";
+				const cachePath = path.join(__dirname, "cache", `bot_join_${threadID}.jpg`);
+
+				try {
+					await fs.ensureDir(path.dirname(cachePath));
+					const response = await axios.get(botImageURL, {
+						responseType: "arraybuffer",
+						maxRedirects: 5,
+						timeout: 15000
+					});
+					await fs.outputFile(cachePath, Buffer.from(response.data));
+
+					await new Promise(resolve => {
+						api.sendMessage({
+							body:
+								`╭───────────────╮\n` +
+								`      💤  N A G I\n` +
+								`╰───────────────╯\n\n` +
+								`Bon... me voilà.\n\n` +
+								`Merci à ${inviterName} de m'avoir ajouté dans le groupe.\n\n` +
+								`Je vais rester tranquille ici. Évitez juste de me donner trop de travail... 😴\n\n` +
+								`📂 Groupe : ${threadName}\n\n` +
+								`⚡ Système activé.\n🤖 Bot connecté avec succès.`,
+							attachment: fs.createReadStream(cachePath)
+						}, threadID, error => {
+							if (fs.existsSync(cachePath)) fs.unlinkSync(cachePath);
+							if (error) console.error("[welcome] Erreur d'envoi du bot:", error);
+							resolve();
 						});
-					}
-					// {userName}:   name of new member
-					// {multiple}:
-					// {boxName}:    name of group
-					// {threadName}: name of group
-					// {session}:    session of day
-					if (userName.length == 0) return;
-					let { welcomeMessage = getLang("defaultWelcomeMessage") } =
-						threadData.data;
-					const form = {
-						mentions: welcomeMessage.match(/\{userNameTag\}/g) ? mentions : null
-					};
-					welcomeMessage = welcomeMessage
-						.replace(/\{userName\}|\{userNameTag\}/g, userName.join(", "))
-						.replace(/\{boxName\}|\{threadName\}/g, threadName)
-						.replace(
-							/\{multiple\}/g,
-							multiple ? getLang("multiple2") : getLang("multiple1")
-						)
-						.replace(
-							/\{session\}/g,
-							hours <= 10
-								? getLang("session1")
-								: hours <= 12
-									? getLang("session2")
-									: hours <= 18
-										? getLang("session3")
-										: getLang("session4")
-						);
+					});
+				} catch (error) {
+					console.error("[welcome] Erreur lors de l'accueil du bot:", error);
+					api.sendMessage(
+						`💤 Bon... me voilà dans ${threadName}.\n\nMerci de m'avoir ajouté, ${inviterName}. 😴`,
+						threadID
+					);
+				}
+				continue;
+			}
 
-					form.body = welcomeMessage;
+			try {
+				const avatarUrl = `https://graph.facebook.com/${userID}/picture?width=500&height=500`;
+				const responseAvatar = await axios.get(avatarUrl, {
+					responseType: "arraybuffer",
+					maxRedirects: 5,
+					timeout: 15000
+				});
+				const avatarImg = await loadImage(Buffer.from(responseAvatar.data));
 
-					if (threadData.data.welcomeAttachment) {
-						const files = threadData.data.welcomeAttachment;
-						const attachments = files.reduce((acc, file) => {
-							acc.push(drive.getFile(file, "stream"));
-							return acc;
-						}, []);
-						form.attachment = (await Promise.allSettled(attachments))
-							.filter(({ status }) => status == "fulfilled")
-							.map(({ value }) => value);
-					}
-					else {
-						try {
-							form.attachment = await global.utils.getStreamFromURL(GOJO_GIF);
-						}
-						catch (err) {
-							console.log("welcome: GIF Gojo indisponible", err.message);
-						}
-					}
-					message.send(form);
-					delete global.temp.welcomeEvent[threadID];
-				}, 1500);
-			};
+				const canvas = createCanvas(1024, 500);
+				const ctx = canvas.getContext("2d");
+
+				const backgroundUrl = "https://i.ibb.co/jkgq4Nzt/a8364c99e94a.jpg";
+				const responseBg = await axios.get(backgroundUrl, {
+					responseType: "arraybuffer",
+					maxRedirects: 5,
+					timeout: 15000
+				});
+				const bgImg = await loadImage(Buffer.from(responseBg.data));
+
+				const canvasRatio = canvas.width / canvas.height;
+				const imgRatio = bgImg.width / bgImg.height;
+				let drawWidth, drawHeight, drawX, drawY;
+
+				if (imgRatio > canvasRatio) {
+					drawHeight = canvas.height;
+					drawWidth = bgImg.width * (canvas.height / bgImg.height);
+					drawX = (canvas.width - drawWidth) / 2;
+					drawY = 0;
+				} else {
+					drawWidth = canvas.width;
+					drawHeight = bgImg.height * (canvas.width / bgImg.width);
+					drawX = 0;
+					drawY = (canvas.height - drawHeight) / 2;
+				}
+
+				ctx.drawImage(bgImg, drawX, drawY, drawWidth, drawHeight);
+				ctx.fillStyle = "rgba(10, 8, 20, 0.55)";
+				ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+				ctx.fillStyle = "rgba(122, 79, 240, 0.15)";
+				ctx.beginPath();
+				ctx.arc(900, 100, 200, 0, Math.PI * 2);
+				ctx.fill();
+
+				ctx.fillStyle = "rgba(0, 242, 254, 0.1)";
+				ctx.beginPath();
+				ctx.arc(100, 400, 150, 0, Math.PI * 2);
+				ctx.fill();
+
+				const avatarX = 512;
+				const avatarY = 180;
+				const avatarRadius = 100;
+
+				ctx.save();
+				ctx.beginPath();
+				ctx.arc(avatarX, avatarY, avatarRadius, 0, Math.PI * 2);
+				ctx.closePath();
+				ctx.clip();
+				ctx.drawImage(avatarImg, avatarX - avatarRadius, avatarY - avatarRadius, avatarRadius * 2, avatarRadius * 2);
+				ctx.restore();
+
+				ctx.strokeStyle = "#00f2fe";
+				ctx.lineWidth = 6;
+				ctx.beginPath();
+				ctx.arc(avatarX, avatarY, avatarRadius, 0, Math.PI * 2);
+				ctx.stroke();
+
+				ctx.textAlign = "center";
+				ctx.fillStyle = "#ffffff";
+				ctx.font = "bold 36px Arial";
+				ctx.fillText("BIENVENUE !", 512, 330);
+
+				ctx.fillStyle = "#00f2fe";
+				ctx.font = "bold 42px Arial";
+				ctx.fillText(fullName, 512, 390);
+
+				ctx.fillStyle = "#a0a0c0";
+				ctx.font = "italic 24px Arial";
+				ctx.fillText(`Bienvenue dans : ${threadName}`, 512, 440);
+
+				const now = new Date();
+				const dateStr = now.toLocaleDateString("fr-FR", {
+					day: "2-digit",
+					month: "long",
+					year: "numeric"
+				});
+				const timeStr = now.toLocaleTimeString("fr-FR", {
+					hour: "2-digit",
+					minute: "2-digit"
+				});
+
+				ctx.textAlign = "right";
+				ctx.fillStyle = "#a0a0c0";
+				ctx.font = "16px Arial";
+				ctx.fillText(dateStr, 934, 450);
+				ctx.fillText(timeStr, 934, 470);
+
+				const cachePath = path.join(__dirname, "cache", `welcome_${threadID}_${userID}_${Date.now()}.png`);
+				await fs.ensureDir(path.dirname(cachePath));
+				await fs.writeFile(cachePath, canvas.toBuffer("image/png"));
+
+				await new Promise(resolve => {
+					api.sendMessage({
+						body:
+							`╭───〔 💤 BIENVENUE 〕───╮\n` +
+							`│ ${fullName}\n│\n` +
+							`│ Prends le temps de découvrir\n` +
+							`│ le groupe et de lire le règlement.\n` +
+							`╰────────��───────────╯`,
+						attachment: fs.createReadStream(cachePath)
+					}, threadID, error => {
+						if (fs.existsSync(cachePath)) fs.unlinkSync(cachePath);
+						if (error) console.error("[welcome] Erreur d'envoi:", error);
+						resolve();
+					});
+				});
+			} catch (error) {
+				console.error("[welcome] Erreur lors de la génération de la carte:", error);
+				api.sendMessage(`💤 Bienvenue ${fullName} dans le groupe !`, threadID);
+			}
+		}
 	}
 };
